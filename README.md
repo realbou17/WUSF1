@@ -29,12 +29,17 @@ A new way to exploit F1 data, thanks to [Fastf1](https://docs.fastf1.dev/index.h
 pip install -r requirements.txt
 ```
 - Python 3.10+
-- [Fastf1](https://docs.fastf1.dev/index.html)
+- [Fastf1 3.9+](https://docs.fastf1.dev/index.html)
 - Numpy
 - Dearpygui
 ...
 
+> ⚠️ **WARNING**
+>
+> Due to F1TV's updated regulations, this FastF1 program can now only be used with an active F1TV subscription.
+
 # 💻 Usage
+0. **Login** to your F1TV account (token will be stored and valid for about 4 days)
 1. In the upper left of the GUI menu **fill** following inputs, following examples:
 
     _*Note: Latest session will be loaded by default_
@@ -52,8 +57,6 @@ pip install -r requirements.txt
 3. **Zoom** in by **dragging** the right mouse click and **reset** the zoom with a **double** left click  
 4. Choose representation by switching **tabs** in the top left
 5. Happy Telemetry!
-
-
 
 # 🤝License and contributing
 This project is under [MIT license](https://tlo.mit.edu/understand-ip/exploring-mit-open-source-license-comprehensive-guide). Feel free to contribute to this project fixing bugs, adding [roadmap's](https://github.com/realbou17/WUSF1/blob/main/roadmap.md) features or even more...
