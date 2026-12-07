@@ -4,12 +4,93 @@ from data_loader import load_latest_session, is_sprint_weekend, load_session, ge
 from themes import hex_to_rgb_text, default_themes, hex_to_rgb_tyre
 from plots import *
 import sys, os
+import threading
+from fastf1.internals.f1account import get_token, token_manager
+from fastf1.exceptions import F1AuthError
+
+def check_auth_status():
+    """Check whether a valid FastF1 authentication token exists."""
+    try:
+        token = token_manager.get_stored()
+
+        if token is None:
+            return False
+        return token.is_valid()
+
+    except Exception as e:
+        print(f"Authentication status error: {e}")
+        return False
+
+def authenticate():
+    email = dpg.get_value("auth_email") or ""
+    password = dpg.get_value("auth_password") or ""
+
+    if not email or not password:
+        dpg.set_value("auth_status_text", "Please enter both email and password.")
+        return
+
+    def _login():
+        try:
+            dpg.set_value("auth_status_text", "Authenticating...")
+
+            # Provide credentials directly to FastF1
+            os.environ["F1_USERNAME"] = email
+            os.environ["F1_PASSWORD"] = password
+            os.environ["FASTF1_AUTH_METHOD"] = "password"
+
+            # Authenticate and force token renewal
+            get_token(
+                force_renew=True,
+                method="password"
+            )
+
+            if check_auth_status():
+                dpg.set_value("auth_status_text", "Authentication successful. Starting application...")
+                load_latest_session(state.round_delay)
+                dpg.configure_item("session_input", items=state.session_list, default_value=state.sessionID)
+                dpg.configure_item("track_input", items=state.calendar, default_value=state.track_default)
+                dpg.configure_item("year_input", items=state.possible_years, default_value=state.latest_year)
+                hex_to_rgb_text()
+                refresh_driver_selection()
+                dpg.set_value("auth_status_text", "Ready.")
+                dpg.hide_item("auth_window")
+                dpg.show_item("main_window")
+                dpg.maximize_viewport()
+                dpg.set_primary_window("main_window", True)
+
+            else:
+                dpg.set_value("auth_status_text", "Authentication failed. Please try again.")
+
+        except F1AuthError as e:
+            dpg.set_value("auth_status_text", f"Authentication failed: {e}")
+
+    threading.Thread(target=_login, daemon=True).start()
 
 def create_interface():
-    load_latest_session(state.round_delay)
     dpg.create_context()
     default_themes()
-    dpg.create_viewport(title="WUS F1", width=1280, height=720)
+    dpg.create_viewport(title="WUS F1", width=480, height=400)
+    authenticated = check_auth_status()
+    
+    if not authenticated:
+        with dpg.window(label="F1TV Authentication", tag="auth_window", width=state.screen_w*0.25, height=state.screen_h*0.38):
+            dpg.bind_item_theme("auth_window", "main_theme")
+            dpg.add_text("F1TV Authentication required", wrap=state.screen_w*0.25)
+            dpg.add_text("An active F1TV Access / Pro / Premium subscription is needed.", wrap=state.screen_w*0.25)
+            dpg.add_text("Login to your F1TV account:", wrap=state.screen_w*0.25)
+            dpg.add_spacer(height=state.screen_h*0.0095)
+
+            dpg.add_text("Email:")
+            dpg.add_input_text(tag="auth_email", width=state.screen_w*0.23)
+
+            dpg.add_text("Password:")
+            dpg.add_input_text(tag="auth_password", password=True, width=state.screen_w*0.23)
+
+            dpg.add_spacer(height=state.screen_h*0.011)
+            dpg.add_button(label="Login", callback=authenticate, width=state.screen_w*0.1)
+            dpg.add_spacer(height=state.screen_h*0.0075)
+            dpg.add_text("", tag="auth_status_text", wrap=state.screen_w*0.25)
+            dpg.add_text("Token is stored locally and is valid for about 4 days.", wrap=state.screen_w*0.25)
 
     with dpg.window(label="Real F1 Telemetry Graphs", width=state.screen_w, height=state.screen_h, tag="main_window"):
         if sys.platform != "linux":       # Allow Linux compatibility
@@ -41,7 +122,7 @@ def create_interface():
                     dpg.add_text("Drivers:")
                     with dpg.child_window(width=-1, height=state.screen_h*state.DRIVER_H, auto_resize_x=True, border=False, horizontal_scrollbar=True, tag="driver_tree_container"):
                         dpg.bind_item_theme("driver_tree_container", "transparent_window")
-                        with dpg.tree_node(tag="driver_tree", label="Selected drivers (0)"):
+                        with dpg.tree_node(tag="driver_tree", label="Selected drivers (0)", default_open=True):
                             # Checkboxes for available drivers
                             pass
                     dpg.add_spacer(height=state.screen_h*state.SPACER_H)
@@ -87,12 +168,14 @@ def create_interface():
                     with dpg.child_window(width=0, autosize_x=False, tag="stats", show=False, border=False):
                         pass
 
-        # Mouse tracking
+        # Mouse tracking for zoom
         with dpg.handler_registry():
             dpg.add_mouse_move_handler(callback=update_car_position)
             dpg.add_mouse_move_handler(callback=update_mouse_position)
             dpg.add_mouse_drag_handler(callback=update_mouse_position)
             dpg.add_mouse_click_handler(callback=update_mouse_position)
+            dpg.add_mouse_release_handler(button=dpg.mvMouseButton_Right, callback=update_mouse_position)
+            dpg.add_mouse_double_click_handler(button=dpg.mvMouseButton_Left, callback=update_mouse_position)
 
         # Mouse tracking for drivers' checkboxes creation
         with dpg.item_handler_registry(tag="driver_tree_regst"):
@@ -106,15 +189,28 @@ def create_interface():
         # Delta toggle command
         with dpg.handler_registry():
             dpg.add_key_press_handler(key=dpg.mvKey_D, callback=toggle_delta)
-
-    hex_to_rgb_text()
-    dpg.setup_dearpygui()
     if os.path.exists(icon_path) and sys.platform != "linux":
         dpg.set_viewport_small_icon(icon_path)
         dpg.set_viewport_large_icon(icon_path)
+    
+    dpg.setup_dearpygui()
     dpg.show_viewport()
-    dpg.set_primary_window("main_window", True)         # Removes the window bar
-    dpg.maximize_viewport()
+    
+    if authenticated:
+        dpg.show_item("main_window")
+        dpg.set_primary_window("main_window", True)      # Removes the window bar
+        dpg.maximize_viewport()
+        load_latest_session(state.round_delay)
+        dpg.configure_item("session_input", items=state.session_list, default_value=state.sessionID)
+        dpg.configure_item("track_input", items=state.calendar, default_value=state.track_default)
+        dpg.configure_item("year_input", items=state.possible_years, default_value=state.latest_year)
+        hex_to_rgb_text()
+        refresh_driver_selection()
+    else:
+        dpg.hide_item("main_window")
+        dpg.show_item("auth_window")
+        dpg.set_primary_window("auth_window", True)
+
     dpg.start_dearpygui()
     dpg.destroy_context()
 
@@ -157,8 +253,6 @@ def on_resize():
     if state.telemetry_data:
         update_plots()
 
-def switch_view(view):
-    state.current_view = view
 
 def switch_view(view):
     state.current_view = view
@@ -295,7 +389,7 @@ def refresh_driver_selection():
             
                     else:
                         dpg.add_text("")
-            
+        
     hex_to_rgb_text()
     update_driver_tree_label()
 
